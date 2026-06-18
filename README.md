@@ -2,7 +2,7 @@
 
 A lightweight, browser-based Parquet file viewer built in a single HTML file. Drop a file in — no server, no upload, no build step.
 
-**[Try it here → johnsliao.github.io/parquet-viewer](https://johnsliao.github.io/parquet-viewer/)**
+Try it at [johnsliao.github.io/parquet-viewer](https://johnsliao.github.io/parquet-viewer/)
 
 ![demo](demo.gif)
 
