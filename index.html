@@ -1,0 +1,881 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Parquet Viewer</title>
+    <style>
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      :root {
+        --bg: #0d1117;
+        --surface: #161b22;
+        --border: #30363d;
+        --border-subtle: #21262d;
+        --text: #c9d1d9;
+        --text-muted: #8b949e;
+        --accent: #58a6ff;
+        --accent-muted: rgba(88, 166, 255, 0.08);
+        --success: #3fb950;
+        --danger: #f85149;
+        --null: #484f58;
+      }
+
+      body {
+        font-family:
+          -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        min-height: 100vh;
+        overflow: hidden;
+      }
+
+      /* ── Drop Zone ─────────────────────────────────────────── */
+      #drop-zone {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 16px;
+        height: 100vh;
+        cursor: pointer;
+        transition:
+          background 0.15s,
+          border-color 0.15s;
+        border: 2px dashed var(--border);
+        border-radius: 0;
+        user-select: none;
+      }
+
+      #drop-zone.dragover {
+        border-color: var(--accent);
+        background: var(--accent-muted);
+      }
+
+      #drop-zone .icon {
+        width: 64px;
+        height: 64px;
+        color: var(--text-muted);
+      }
+
+      #drop-zone h1 {
+        font-size: 1.4rem;
+        font-weight: 600;
+        color: var(--text);
+      }
+
+      #drop-zone p {
+        font-size: 0.9rem;
+        color: var(--text-muted);
+      }
+
+      #drop-zone .hint {
+        margin-top: 8px;
+        font-size: 0.8rem;
+        color: var(--null);
+        background: var(--surface);
+        border: 1px solid var(--border-subtle);
+        border-radius: 6px;
+        padding: 6px 14px;
+      }
+
+      /* ── Loading Overlay ───────────────────────────────────── */
+      #loading {
+        display: none;
+        position: fixed;
+        inset: 0;
+        background: rgba(13, 17, 23, 0.85);
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 16px;
+        z-index: 100;
+      }
+
+      #loading.active {
+        display: flex;
+      }
+
+      .spinner {
+        width: 40px;
+        height: 40px;
+        border: 3px solid var(--border);
+        border-top-color: var(--accent);
+        border-radius: 50%;
+        animation: spin 0.7s linear infinite;
+      }
+
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      #loading p {
+        color: var(--text-muted);
+        font-size: 0.9rem;
+      }
+
+      /* ── Results View ──────────────────────────────────────── */
+      #results {
+        display: none;
+        flex-direction: column;
+        height: 100vh;
+        overflow: hidden;
+      }
+
+      #results.active {
+        display: flex;
+      }
+
+      /* ── Top Bar ───────────────────────────────────────────── */
+      #topbar {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        padding: 10px 18px;
+        background: var(--surface);
+        border-bottom: 1px solid var(--border);
+        flex-shrink: 0;
+        flex-wrap: wrap;
+      }
+
+      #topbar .file-name {
+        font-weight: 600;
+        font-size: 0.95rem;
+        color: var(--text);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        max-width: 300px;
+      }
+
+      #topbar .badge {
+        font-size: 0.78rem;
+        padding: 2px 10px;
+        border-radius: 20px;
+        font-weight: 500;
+        white-space: nowrap;
+      }
+
+      .badge-rows {
+        background: rgba(63, 185, 80, 0.15);
+        color: var(--success);
+        border: 1px solid rgba(63, 185, 80, 0.3);
+      }
+      .badge-cols {
+        background: rgba(88, 166, 255, 0.12);
+        color: var(--accent);
+        border: 1px solid rgba(88, 166, 255, 0.3);
+      }
+
+      #topbar .spacer {
+        flex: 1;
+      }
+
+      #topbar .filter-wrap {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      #col-filter {
+        background: var(--bg);
+        border: 1px solid var(--border);
+        color: var(--text);
+        padding: 4px 10px;
+        border-radius: 6px;
+        font-size: 0.82rem;
+        outline: none;
+        width: 180px;
+        transition: border-color 0.15s;
+      }
+
+      #col-filter:focus {
+        border-color: var(--accent);
+      }
+      #col-filter::placeholder {
+        color: var(--null);
+      }
+
+      #btn-reset {
+        background: transparent;
+        border: 1px solid var(--border);
+        color: var(--text-muted);
+        padding: 4px 12px;
+        border-radius: 6px;
+        font-size: 0.82rem;
+        cursor: pointer;
+        transition:
+          border-color 0.15s,
+          color 0.15s;
+      }
+
+      #btn-reset:hover {
+        border-color: var(--accent);
+        color: var(--accent);
+      }
+
+      /* ── Schema Panel ──────────────────────────────────────── */
+      #schema-toggle {
+        background: transparent;
+        border: 1px solid var(--border);
+        color: var(--text-muted);
+        padding: 4px 12px;
+        border-radius: 6px;
+        font-size: 0.82rem;
+        cursor: pointer;
+        transition:
+          border-color 0.15s,
+          color 0.15s;
+      }
+
+      #schema-toggle:hover {
+        border-color: var(--accent);
+        color: var(--accent);
+      }
+
+      #schema-panel {
+        display: none;
+        background: var(--surface);
+        border-bottom: 1px solid var(--border);
+        padding: 12px 18px;
+        flex-shrink: 0;
+        overflow-x: auto;
+      }
+
+      #schema-panel.open {
+        display: block;
+      }
+
+      #schema-panel h3 {
+        font-size: 0.8rem;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--text-muted);
+        margin-bottom: 10px;
+      }
+
+      .schema-grid {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+
+      .schema-chip {
+        font-size: 0.75rem;
+        padding: 3px 10px;
+        border-radius: 4px;
+        background: var(--bg);
+        border: 1px solid var(--border-subtle);
+        color: var(--text-muted);
+        font-family: "SF Mono", "Fira Code", monospace;
+      }
+
+      .schema-chip span {
+        color: var(--accent);
+      }
+
+      /* ── Table ─────────────────────────────────────────────── */
+      #table-wrap {
+        flex: 1;
+        overflow: auto;
+        position: relative;
+      }
+
+      table {
+        border-collapse: collapse;
+        font-size: 0.8rem;
+        font-family: "SF Mono", "Fira Code", ui-monospace, monospace;
+        width: max-content;
+        min-width: 100%;
+      }
+
+      thead th {
+        background: var(--surface);
+        position: sticky;
+        top: 0;
+        z-index: 10;
+        padding: 8px 14px;
+        text-align: left;
+        border-bottom: 2px solid var(--border);
+        border-right: 1px solid var(--border-subtle);
+        white-space: nowrap;
+        font-weight: 600;
+        color: var(--text);
+        cursor: pointer;
+        user-select: none;
+      }
+
+      thead th:hover {
+        color: var(--accent);
+      }
+
+      thead th .col-type {
+        font-size: 0.68rem;
+        color: var(--text-muted);
+        font-weight: 400;
+        margin-left: 6px;
+      }
+
+      thead th .sort-arrow {
+        margin-left: 4px;
+        opacity: 0.4;
+      }
+      thead th.sort-asc .sort-arrow::after {
+        content: " ▲";
+        opacity: 1;
+        color: var(--accent);
+      }
+      thead th.sort-desc .sort-arrow::after {
+        content: " ▼";
+        opacity: 1;
+        color: var(--accent);
+      }
+
+      tbody tr {
+        transition: background 0.08s;
+      }
+      tbody tr:hover td {
+        background: var(--surface);
+      }
+
+      tbody td {
+        padding: 5px 14px;
+        border-bottom: 1px solid var(--border-subtle);
+        border-right: 1px solid var(--border-subtle);
+        white-space: nowrap;
+        max-width: 400px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        color: var(--text);
+        vertical-align: top;
+      }
+
+      tbody tr:nth-child(even) td {
+        background: rgba(255, 255, 255, 0.01);
+      }
+
+      .null-val {
+        color: var(--null);
+        font-style: italic;
+      }
+      .bool-true {
+        color: var(--success);
+      }
+      .bool-false {
+        color: var(--danger);
+      }
+      .num-val {
+        color: #d2a8ff;
+      }
+      .date-val {
+        color: #ffa657;
+      }
+
+      /* row number column */
+      .row-num {
+        color: var(--null);
+        text-align: right;
+        background: var(--surface) !important;
+        border-right: 2px solid var(--border) !important;
+        padding-right: 10px;
+        min-width: 48px;
+        font-size: 0.72rem;
+        user-select: none;
+      }
+
+      /* ── Pagination Bar ────────────────────────────────────── */
+      #pagebar {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        padding: 8px 18px;
+        background: var(--surface);
+        border-top: 1px solid var(--border);
+        flex-shrink: 0;
+      }
+
+      #pagebar button {
+        background: var(--bg);
+        border: 1px solid var(--border);
+        color: var(--text);
+        padding: 4px 12px;
+        border-radius: 6px;
+        font-size: 0.82rem;
+        cursor: pointer;
+        transition: border-color 0.15s;
+      }
+
+      #pagebar button:hover:not(:disabled) {
+        border-color: var(--accent);
+        color: var(--accent);
+      }
+      #pagebar button:disabled {
+        opacity: 0.35;
+        cursor: default;
+      }
+      #pagebar .page-info {
+        font-size: 0.82rem;
+        color: var(--text-muted);
+        min-width: 160px;
+        text-align: center;
+      }
+
+      /* ── Error Toast ───────────────────────────────────────── */
+      #error-toast {
+        display: none;
+        position: fixed;
+        bottom: 24px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: #3d1414;
+        border: 1px solid var(--danger);
+        color: #ff9999;
+        padding: 10px 20px;
+        border-radius: 8px;
+        font-size: 0.85rem;
+        z-index: 200;
+        max-width: 500px;
+        text-align: center;
+      }
+
+      #error-toast.show {
+        display: block;
+      }
+    </style>
+  </head>
+  <body>
+    <!-- Drop Zone -->
+    <div id="drop-zone">
+      <svg
+        class="icon"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5"
+      >
+        <path
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          d="M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m.75 12 3 3m0 0 3-3m-3 3v-6m-1.5-9H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9Z"
+        />
+      </svg>
+      <h1>Drop a Parquet file here</h1>
+      <p>or click to browse</p>
+      <div class="hint">.parquet files only</div>
+      <input type="file" id="file-input" accept=".parquet" hidden />
+    </div>
+
+    <!-- Loading -->
+    <div id="loading">
+      <div class="spinner"></div>
+      <p id="loading-msg">Reading file…</p>
+    </div>
+
+    <!-- Results -->
+    <div id="results">
+      <div id="topbar">
+        <span class="file-name" id="file-name-label"></span>
+        <span class="badge badge-rows" id="badge-rows"></span>
+        <span class="badge badge-cols" id="badge-cols"></span>
+        <div class="spacer"></div>
+        <div class="filter-wrap">
+          <input
+            id="col-filter"
+            type="search"
+            placeholder="Filter columns… (regex)"
+          />
+        </div>
+        <button id="schema-toggle">Schema</button>
+        <button id="btn-reset">Load Another</button>
+      </div>
+
+      <div id="schema-panel">
+        <h3>Schema</h3>
+        <div class="schema-grid" id="schema-grid"></div>
+      </div>
+
+      <div id="table-wrap">
+        <table id="data-table">
+          <thead id="table-head"></thead>
+          <tbody id="table-body"></tbody>
+        </table>
+      </div>
+
+      <div id="pagebar">
+        <button id="btn-first" title="First page">«</button>
+        <button id="btn-prev" title="Previous">‹</button>
+        <span class="page-info" id="page-info"></span>
+        <button id="btn-next" title="Next">›</button>
+        <button id="btn-last" title="Last page">»</button>
+      </div>
+    </div>
+
+    <div id="error-toast"></div>
+
+    <script type="module">
+      import {
+        parquetMetadataAsync,
+        parquetReadObjects,
+        parquetSchema,
+      } from "https://cdn.jsdelivr.net/npm/hyparquet/src/index.js";
+
+      // ── State ───────────────────────────────────────────────────
+      const PAGE_SIZE = 500;
+      let allRows = [];
+      let displayRows = []; // after sort
+      let columns = []; // all column names
+      let visibleCols = []; // after filter
+      let schema = {}; // col -> type string
+      let sortCol = null;
+      let sortDir = "asc";
+      let currentPage = 0;
+
+      // ── DOM refs ─────────────────────────────────────────────────
+      const dropZone = document.getElementById("drop-zone");
+      const fileInput = document.getElementById("file-input");
+      const loading = document.getElementById("loading");
+      const loadingMsg = document.getElementById("loading-msg");
+      const results = document.getElementById("results");
+      const fileNameEl = document.getElementById("file-name-label");
+      const badgeRows = document.getElementById("badge-rows");
+      const badgeCols = document.getElementById("badge-cols");
+      const schemaGrid = document.getElementById("schema-grid");
+      const schemaPanel = document.getElementById("schema-panel");
+      const tableHead = document.getElementById("table-head");
+      const tableBody = document.getElementById("table-body");
+      const colFilter = document.getElementById("col-filter");
+      const pageInfo = document.getElementById("page-info");
+      const errorToast = document.getElementById("error-toast");
+      const btnFirst = document.getElementById("btn-first");
+      const btnPrev = document.getElementById("btn-prev");
+      const btnNext = document.getElementById("btn-next");
+      const btnLast = document.getElementById("btn-last");
+
+      // ── Drag & Drop / File Input ──────────────────────────────────
+      dropZone.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        dropZone.classList.add("dragover");
+      });
+      dropZone.addEventListener("dragleave", () =>
+        dropZone.classList.remove("dragover"),
+      );
+      dropZone.addEventListener("drop", (e) => {
+        e.preventDefault();
+        dropZone.classList.remove("dragover");
+        const file = e.dataTransfer.files[0];
+        if (file) loadFile(file);
+      });
+      dropZone.addEventListener("click", () => fileInput.click());
+      fileInput.addEventListener("change", (e) => {
+        if (e.target.files[0]) loadFile(e.target.files[0]);
+      });
+
+      document.getElementById("btn-reset").addEventListener("click", reset);
+
+      // Drag over whole window (when results are shown)
+      document.addEventListener("dragover", (e) => e.preventDefault());
+      document.addEventListener("drop", (e) => {
+        e.preventDefault();
+        const file = e.dataTransfer.files[0];
+        if (file) loadFile(file);
+      });
+
+      // ── Load File ─────────────────────────────────────────────────
+      async function loadFile(file) {
+        if (
+          !file.name.endsWith(".parquet") &&
+          file.type !== "application/octet-stream"
+        ) {
+          // still try — some parquet files lack extension info
+        }
+
+        setLoading(true, "Reading file…");
+        try {
+          const arrayBuffer = await file.arrayBuffer();
+
+          setLoading(true, "Parsing schema…");
+          const metadata = await parquetMetadataAsync(arrayBuffer);
+          schema = extractSchema(metadata);
+
+          setLoading(true, "Loading rows…");
+          allRows = await parquetReadObjects({ file: arrayBuffer });
+
+          const schemaTree = parquetSchema(metadata);
+          columns = schemaTree.children.map((c) => c.element.name);
+          if (allRows.length > 0) columns = Object.keys(allRows[0]);
+          visibleCols = [...columns];
+          sortCol = null;
+          sortDir = "asc";
+          displayRows = [...allRows];
+          currentPage = 0;
+
+          renderAll(file.name);
+        } catch (err) {
+          console.error(err);
+          showError("Failed to read parquet file: " + err.message);
+        } finally {
+          setLoading(false);
+        }
+      }
+
+      // ── Schema Extraction ─────────────────────────────────────────
+      function extractSchema(metadata) {
+        const map = {};
+        try {
+          const tree = parquetSchema(metadata);
+          for (const child of tree.children) {
+            const el = child.element;
+            const parts = [];
+            if (el.type != null) parts.push(el.type);
+            if (el.converted_type != null) parts.push(el.converted_type);
+            map[el.name] = parts.join("/");
+          }
+        } catch (_) {}
+        return map;
+      }
+
+      // ── Render ────────────────────────────────────────────────────
+      function renderAll(fileName) {
+        dropZone.style.display = "none";
+        results.classList.add("active");
+
+        fileNameEl.textContent = fileName;
+        badgeRows.textContent = allRows.length.toLocaleString() + " rows";
+        badgeCols.textContent = columns.length + " cols";
+
+        // Schema chips
+        schemaGrid.innerHTML = columns
+          .map((col) => {
+            const t = schema[col] || "";
+            return `<div class="schema-chip">${escHtml(col)}${t ? `&nbsp;<span>${escHtml(t)}</span>` : ""}</div>`;
+          })
+          .join("");
+
+        renderHeader();
+        renderBody();
+        renderPagination();
+      }
+
+      function renderHeader() {
+        const cells = [`<th class="row-num">#</th>`];
+        for (const col of visibleCols) {
+          const t = schema[col]
+            ? `<span class="col-type">${escHtml(schema[col])}</span>`
+            : "";
+          let cls = "";
+          if (sortCol === col)
+            cls = sortDir === "asc" ? "sort-asc" : "sort-desc";
+          cells.push(
+            `<th class="${cls}" data-col="${escHtml(col)}">${escHtml(col)}${t}<span class="sort-arrow"></span></th>`,
+          );
+        }
+        tableHead.innerHTML = `<tr>${cells.join("")}</tr>`;
+
+        tableHead.querySelectorAll("th[data-col]").forEach((th) => {
+          th.addEventListener("click", () => {
+            const col = th.dataset.col;
+            if (sortCol === col) {
+              sortDir = sortDir === "asc" ? "desc" : "asc";
+            } else {
+              sortCol = col;
+              sortDir = "asc";
+            }
+            applySort();
+            currentPage = 0;
+            renderHeader();
+            renderBody();
+            renderPagination();
+          });
+        });
+      }
+
+      function renderBody() {
+        const start = currentPage * PAGE_SIZE;
+        const end = Math.min(start + PAGE_SIZE, displayRows.length);
+        const rows = displayRows.slice(start, end);
+
+        const html = rows
+          .map((row, i) => {
+            const rowNum = start + i + 1;
+            const cells = [`<td class="row-num">${rowNum}</td>`];
+            for (const col of visibleCols) {
+              cells.push(
+                `<td title="${escAttr(String(row[col] ?? ""))}">${formatValue(row[col])}</td>`,
+              );
+            }
+            return `<tr>${cells.join("")}</tr>`;
+          })
+          .join("");
+
+        tableBody.innerHTML = html;
+      }
+
+      function renderPagination() {
+        const totalPages = Math.ceil(displayRows.length / PAGE_SIZE);
+        const start = currentPage * PAGE_SIZE + 1;
+        const end = Math.min((currentPage + 1) * PAGE_SIZE, displayRows.length);
+        pageInfo.textContent =
+          displayRows.length === 0
+            ? "No rows"
+            : `Rows ${start.toLocaleString()}–${end.toLocaleString()} of ${displayRows.length.toLocaleString()}`;
+
+        btnFirst.disabled = currentPage === 0;
+        btnPrev.disabled = currentPage === 0;
+        btnNext.disabled = currentPage >= totalPages - 1;
+        btnLast.disabled = currentPage >= totalPages - 1;
+      }
+
+      // ── Sorting ───────────────────────────────────────────────────
+      function applySort() {
+        if (!sortCol) {
+          displayRows = [...allRows];
+          return;
+        }
+        displayRows = [...allRows].sort((a, b) => {
+          let va = a[sortCol],
+            vb = b[sortCol];
+          if (va === null || va === undefined) return 1;
+          if (vb === null || vb === undefined) return -1;
+          if (va instanceof Date) va = va.getTime();
+          if (vb instanceof Date) vb = vb.getTime();
+          if (typeof va === "bigint") va = Number(va);
+          if (typeof vb === "bigint") vb = Number(vb);
+          if (va < vb) return sortDir === "asc" ? -1 : 1;
+          if (va > vb) return sortDir === "asc" ? 1 : -1;
+          return 0;
+        });
+      }
+
+      // ── Column Filter ─────────────────────────────────────────────
+      colFilter.addEventListener("input", () => {
+        const q = colFilter.value.trim();
+        if (!q) {
+          visibleCols = [...columns];
+          colFilter.style.color = "";
+        } else {
+          try {
+            const re = new RegExp(q, "i");
+            visibleCols = columns.filter((c) => re.test(c));
+            colFilter.style.color = "";
+          } catch {
+            // Invalid regex — fall back to plain substring match
+            visibleCols = columns.filter((c) =>
+              c.toLowerCase().includes(q.toLowerCase()),
+            );
+            colFilter.style.color = "var(--danger)";
+          }
+        }
+        badgeCols.textContent =
+          visibleCols.length + " / " + columns.length + " cols";
+        renderHeader();
+        renderBody();
+      });
+
+      // ── Schema Toggle ─────────────────────────────────────────────
+      document.getElementById("schema-toggle").addEventListener("click", () => {
+        schemaPanel.classList.toggle("open");
+      });
+
+      // ── Pagination Buttons ────────────────────────────────────────
+      btnFirst.addEventListener("click", () => {
+        currentPage = 0;
+        renderBody();
+        renderPagination();
+      });
+      btnPrev.addEventListener("click", () => {
+        currentPage--;
+        renderBody();
+        renderPagination();
+      });
+      btnNext.addEventListener("click", () => {
+        currentPage++;
+        renderBody();
+        renderPagination();
+      });
+      btnLast.addEventListener("click", () => {
+        currentPage = Math.ceil(displayRows.length / PAGE_SIZE) - 1;
+        renderBody();
+        renderPagination();
+      });
+
+      // ── Helpers ───────────────────────────────────────────────────
+      function formatValue(val) {
+        if (val === null || val === undefined)
+          return '<span class="null-val">null</span>';
+        if (typeof val === "boolean")
+          return `<span class="${val ? "bool-true" : "bool-false"}">${val}</span>`;
+        if (typeof val === "bigint")
+          return `<span class="num-val">${val.toLocaleString()}</span>`;
+        if (typeof val === "number") {
+          if (Number.isNaN(val)) return '<span class="null-val">NaN</span>';
+          if (!Number.isFinite(val))
+            return `<span class="null-val">${val}</span>`;
+          const s = Number.isInteger(val)
+            ? val.toLocaleString()
+            : val.toLocaleString(undefined, { maximumFractionDigits: 8 });
+          return `<span class="num-val">${s}</span>`;
+        }
+        if (val instanceof Date)
+          return `<span class="date-val">${val.toISOString().replace("T", " ").replace("Z", "")}</span>`;
+        if (
+          val instanceof Uint8Array ||
+          val instanceof Int8Array ||
+          val instanceof ArrayBuffer
+        ) {
+          return `<span class="null-val">[binary ${val.byteLength ?? val.length}B]</span>`;
+        }
+        if (Array.isArray(val)) return escHtml(JSON.stringify(val));
+        if (typeof val === "object") return escHtml(JSON.stringify(val));
+        return escHtml(String(val));
+      }
+
+      function escHtml(s) {
+        return String(s)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      function escAttr(s) {
+        return escHtml(s).replace(/'/g, "&#39;");
+      }
+
+      function setLoading(on, msg = "") {
+        loading.classList.toggle("active", on);
+        loadingMsg.textContent = msg;
+      }
+
+      function showError(msg) {
+        errorToast.textContent = msg;
+        errorToast.classList.add("show");
+        setTimeout(() => errorToast.classList.remove("show"), 5000);
+      }
+
+      function reset() {
+        allRows = [];
+        displayRows = [];
+        columns = [];
+        visibleCols = [];
+        schema = {};
+        sortCol = null;
+        sortDir = "asc";
+        currentPage = 0;
+        fileInput.value = "";
+        colFilter.value = "";
+        schemaPanel.classList.remove("open");
+        results.classList.remove("active");
+        dropZone.style.display = "";
+      }
+    </script>
+  </body>
+</html>
